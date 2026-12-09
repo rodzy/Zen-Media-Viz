@@ -5,7 +5,7 @@
   "homepage": "https://github.com/rodzy/Zen-Media-Viz",
   "readme": "https://raw.githubusercontent.com/rodzy/Zen-Media-Viz/main/README.md",
   "image": "https://raw.githubusercontent.com/rodzy/Zen-Media-Viz/main/assets/zen-media-viz-thumbnail-1200x800.png",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "rodzy",
   "tags": ["media", "sidebar", "artwork"],
   "style": { "chrome": "chrome.css" },
