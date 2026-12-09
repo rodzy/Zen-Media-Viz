@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Artwork styles, chosen under the mod's settings in Sine (`preferences.json`, pref `zen-media-viz.artwork-style`): a small thumbnail beside the title (default), a large centered cover above the title, or the artwork behind the whole card, which grows to a square on hover so the whole cover shows. Changing the style applies at once.
 - The media card's buttons show a pointer cursor.
 - The small thumbnail hides in very narrow sidebars, and artwork is fetched again at a higher resolution when the window moves to a denser screen.
+- Per-tab volume: hovering the speaker button on a media card shows a vertical slider set to that tab's volume. On YouTube and YouTube Music it changes the site's own volume setting, so the site's slider moves with it. On other sites it sets the page's media volume, keeps it when the next track starts in a new player, and follows the site's own volume control.
 - Claude Code project skills: `unslop` (code style, summarized in the contributing guide), `mine` (attribution policy) and `ship-it` (commit, review and fix loop).
 
 [Unreleased]: https://github.com/rodzy/Zen-Media-Viz/commits/main
