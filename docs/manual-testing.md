@@ -39,6 +39,8 @@ Change **Artwork style** in the mod's settings in Sine while a track is playing.
 
 ## Tab volume
 
+Known limits: only `<audio>` and `<video>` elements in the tab's top-level document are found, so a player inside an iframe or a shadow root (and audio that is never added to the page) shows no slider.
+
 Play a track (for example on [YouTube Music](https://music.youtube.com)) in one tab while another tab is selected, with the site's own volume set to about 40%.
 
 - [ ] Hovering the speaker button on the media card shows a translucent vertical slider above it, inside the card and readable with light and dark Zen themes. Moving the pointer from the button onto the slider keeps it open; moving away hides it.
@@ -49,4 +51,4 @@ Play a track (for example on [YouTube Music](https://music.youtube.com)) in one 
 - [ ] On a site without its own adapter (for example SoundCloud), the card's slider changes the volume and the next track keeps it.
 - [ ] With two tabs playing, each card's slider changes only its own tab.
 - [ ] Tabbing to the speaker button with the keyboard shows the slider, and arrow keys move it.
-- [ ] Disabling the mod in Sine removes the sliders and leaves each tab at the volume it was set to. On a site without its own adapter, the next track after disabling plays at the site's own volume again.
+- [ ] Disabling the mod in Sine removes the sliders and leaves each tab at the volume it was set to. On a site without its own adapter, the next track after disabling plays at the site's own volume again, and changing the site's volume no longer logs anything from the mod.
