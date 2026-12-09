@@ -157,24 +157,37 @@
     }
     return {
       read: () => {
-        const percent = player.getVolume();
-        return Number.isFinite(percent) ? percent / 100 : null;
+        try {
+          const percent = player.getVolume();
+          return Number.isFinite(percent) ? percent / 100 : null;
+        } catch {
+          return null;
+        }
       },
-      write: (volume) => player.setVolume(Math.round(volume * 100))
+      write: (volume) => {
+        try {
+          player.setVolume(Math.round(volume * 100));
+          return true;
+        } catch {
+          return false;
+        }
+      }
     };
   }
   function syncPageVolume(scope, messageName, volume, findSiteVolume) {
     const media = () => [...scope.content.document.querySelectorAll("audio, video")];
+    const playingMedia = () => {
+      const elements = media();
+      return elements.find(({ paused }) => !paused) ?? elements[0] ?? null;
+    };
     const isMedia = ({ localName }) => localName === "audio" || localName === "video";
     const siteVolume = () => findSiteVolume(scope.content.document);
     const report = () => {
-      const elements = media();
-      const source = elements.find(({ paused }) => !paused) ?? elements[0];
-      const current = siteVolume()?.read() ?? source?.volume ?? null;
+      const current = siteVolume()?.read() ?? playingMedia()?.volume ?? null;
       scope.sendAsyncMessage(messageName, { volume: current });
     };
     const followSite = ({ target }) => {
-      if (!isMedia(target)) return;
+      if (target !== playingMedia()) return;
       if (scope.zenMediaVizChosenVolume !== null) scope.zenMediaVizChosenVolume = target.volume;
       report();
     };
@@ -189,20 +202,24 @@
       for (const element of media()) element.volume = chosen;
     };
     scope.zenMediaVizChosenVolume ??= null;
-    if (!scope.zenMediaVizListening) {
-      scope.zenMediaVizListening = true;
-      scope.addEventListener("volumechange", followSite, true);
-      scope.addEventListener("loadstart", keepChosen, true);
-      scope.addEventListener("play", keepChosen, true);
+    if (!scope.zenMediaVizListeners) {
+      scope.zenMediaVizListeners = {
+        volumechange: followSite,
+        loadstart: keepChosen,
+        play: keepChosen
+      };
+      for (const [type, listener] of Object.entries(scope.zenMediaVizListeners)) {
+        scope.addEventListener(type, listener, true);
+      }
     }
-    if (volume !== null) {
-      const site = siteVolume();
-      if (site) site.write(volume);
-      else choose(volume);
-    }
+    if (volume !== null && !siteVolume()?.write(volume)) choose(volume);
     report();
   }
-  function forgetPageVolume(scope) {
+  function releasePageVolume(scope) {
+    for (const [type, listener] of Object.entries(scope.zenMediaVizListeners ?? {})) {
+      scope.removeEventListener(type, listener, true);
+    }
+    scope.zenMediaVizListeners = null;
     scope.zenMediaVizChosenVolume = null;
   }
   function volumeScriptUrl(volume) {
@@ -210,14 +227,20 @@
     const source = `(${syncPageVolume})(this, ${message}, ${volume}, ${youtubeVolume})`;
     return `data:,${encodeURIComponent(source)}`;
   }
-  function forgetVolumeScriptUrl() {
-    return `data:,${encodeURIComponent(`(${forgetPageVolume})(this)`)}`;
+  function releaseVolumeScriptUrl() {
+    return `data:,${encodeURIComponent(`(${releasePageVolume})(this)`)}`;
   }
-  var loadScript = (browser, url) => browser.messageManager?.loadFrameScript(url, false);
+  function loadScript(browser, url) {
+    try {
+      browser.messageManager?.loadFrameScript(url, false);
+    } catch (error) {
+      logError(error);
+    }
+  }
   var loadVolumeScript = (browser, volume) => loadScript(browser, volumeScriptUrl(volume));
   var requestVolume = (browser) => loadVolumeScript(browser, null);
   var setVolume = (browser, volume) => loadVolumeScript(browser, volume);
-  var forgetVolume = (browser) => loadScript(browser, forgetVolumeScriptUrl());
+  var releaseVolume = (browser) => loadScript(browser, releaseVolumeScriptUrl());
   function watchVolumes(messageManager, onVolume, { signal }) {
     const listener = ({ target, data }) => onVolume(target, data.volume);
     messageManager.addMessageListener(VOLUME_MESSAGE, listener);
@@ -259,12 +282,10 @@
     const volumes = /* @__PURE__ */ new WeakMap();
     const cardBrowsers = /* @__PURE__ */ new WeakMap();
     const browserCards = /* @__PURE__ */ new WeakMap();
-    const chosenBrowsers = /* @__PURE__ */ new WeakSet();
+    const connectedBrowsers = /* @__PURE__ */ new WeakSet();
     const onSliderVolume = (card, volume) => {
       const browser = cardBrowsers.get(card);
-      if (!browser) return;
-      chosenBrowsers.add(browser);
-      setVolume(browser, volume);
+      if (browser) setVolume(browser, volume);
     };
     const renderSlider = (card, browser) => {
       const volume = volumes.get(browser) ?? null;
@@ -287,11 +308,12 @@
         }
         cardBrowsers.set(card, browser);
         browserCards.set(browser, card);
+        connectedBrowsers.add(browser);
         requestVolume(browser);
         renderSlider(card, browser);
       }
     };
-    const release = (browsers) => browsers.filter((browser) => chosenBrowsers.has(browser)).forEach(forgetVolume);
+    const release = (browsers) => browsers.filter((browser) => connectedBrowsers.has(browser)).forEach(releaseVolume);
     return { render, release };
   }
 

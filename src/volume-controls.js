@@ -1,17 +1,15 @@
-import { forgetVolume, requestVolume, setVolume, watchVolumes } from "./tab-volume.js";
+import { releaseVolume, requestVolume, setVolume, watchVolumes } from "./tab-volume.js";
 import { removeVolumeSlider, showVolumeSlider } from "./volume-slider.js";
 
 export function volumeControls(messageManager, teardown) {
   const volumes = new WeakMap();
   const cardBrowsers = new WeakMap();
   const browserCards = new WeakMap();
-  const chosenBrowsers = new WeakSet();
+  const connectedBrowsers = new WeakSet();
 
   const onSliderVolume = (card, volume) => {
     const browser = cardBrowsers.get(card);
-    if (!browser) return;
-    chosenBrowsers.add(browser);
-    setVolume(browser, volume);
+    if (browser) setVolume(browser, volume);
   };
   const renderSlider = (card, browser) => {
     const volume = volumes.get(browser) ?? null;
@@ -35,11 +33,12 @@ export function volumeControls(messageManager, teardown) {
       }
       cardBrowsers.set(card, browser);
       browserCards.set(browser, card);
+      connectedBrowsers.add(browser);
       requestVolume(browser);
       renderSlider(card, browser);
     }
   };
   const release = (browsers) =>
-    browsers.filter((browser) => chosenBrowsers.has(browser)).forEach(forgetVolume);
+    browsers.filter((browser) => connectedBrowsers.has(browser)).forEach(releaseVolume);
   return { render, release };
 }

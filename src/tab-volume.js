@@ -1,3 +1,5 @@
+import { logError } from "./log.js";
+
 export const VOLUME_MESSAGE = "zen-media-viz:volume";
 
 function youtubeVolume(document) {
@@ -7,25 +9,38 @@ function youtubeVolume(document) {
   }
   return {
     read: () => {
-      const percent = player.getVolume();
-      return Number.isFinite(percent) ? percent / 100 : null;
+      try {
+        const percent = player.getVolume();
+        return Number.isFinite(percent) ? percent / 100 : null;
+      } catch {
+        return null;
+      }
     },
-    write: (volume) => player.setVolume(Math.round(volume * 100)),
+    write: (volume) => {
+      try {
+        player.setVolume(Math.round(volume * 100));
+        return true;
+      } catch {
+        return false;
+      }
+    },
   };
 }
 
 function syncPageVolume(scope, messageName, volume, findSiteVolume) {
   const media = () => [...scope.content.document.querySelectorAll("audio, video")];
+  const playingMedia = () => {
+    const elements = media();
+    return elements.find(({ paused }) => !paused) ?? elements[0] ?? null;
+  };
   const isMedia = ({ localName }) => localName === "audio" || localName === "video";
   const siteVolume = () => findSiteVolume(scope.content.document);
   const report = () => {
-    const elements = media();
-    const source = elements.find(({ paused }) => !paused) ?? elements[0];
-    const current = siteVolume()?.read() ?? source?.volume ?? null;
+    const current = siteVolume()?.read() ?? playingMedia()?.volume ?? null;
     scope.sendAsyncMessage(messageName, { volume: current });
   };
   const followSite = ({ target }) => {
-    if (!isMedia(target)) return;
+    if (target !== playingMedia()) return;
     if (scope.zenMediaVizChosenVolume !== null) scope.zenMediaVizChosenVolume = target.volume;
     report();
   };
@@ -40,21 +55,25 @@ function syncPageVolume(scope, messageName, volume, findSiteVolume) {
     for (const element of media()) element.volume = chosen;
   };
   scope.zenMediaVizChosenVolume ??= null;
-  if (!scope.zenMediaVizListening) {
-    scope.zenMediaVizListening = true;
-    scope.addEventListener("volumechange", followSite, true);
-    scope.addEventListener("loadstart", keepChosen, true);
-    scope.addEventListener("play", keepChosen, true);
+  if (!scope.zenMediaVizListeners) {
+    scope.zenMediaVizListeners = {
+      volumechange: followSite,
+      loadstart: keepChosen,
+      play: keepChosen,
+    };
+    for (const [type, listener] of Object.entries(scope.zenMediaVizListeners)) {
+      scope.addEventListener(type, listener, true);
+    }
   }
-  if (volume !== null) {
-    const site = siteVolume();
-    if (site) site.write(volume);
-    else choose(volume);
-  }
+  if (volume !== null && !siteVolume()?.write(volume)) choose(volume);
   report();
 }
 
-function forgetPageVolume(scope) {
+function releasePageVolume(scope) {
+  for (const [type, listener] of Object.entries(scope.zenMediaVizListeners ?? {})) {
+    scope.removeEventListener(type, listener, true);
+  }
+  scope.zenMediaVizListeners = null;
   scope.zenMediaVizChosenVolume = null;
 }
 
@@ -64,11 +83,17 @@ export function volumeScriptUrl(volume) {
   return `data:,${encodeURIComponent(source)}`;
 }
 
-export function forgetVolumeScriptUrl() {
-  return `data:,${encodeURIComponent(`(${forgetPageVolume})(this)`)}`;
+export function releaseVolumeScriptUrl() {
+  return `data:,${encodeURIComponent(`(${releasePageVolume})(this)`)}`;
 }
 
-const loadScript = (browser, url) => browser.messageManager?.loadFrameScript(url, false);
+function loadScript(browser, url) {
+  try {
+    browser.messageManager?.loadFrameScript(url, false);
+  } catch (error) {
+    logError(error);
+  }
+}
 
 const loadVolumeScript = (browser, volume) => loadScript(browser, volumeScriptUrl(volume));
 
@@ -76,7 +101,7 @@ export const requestVolume = (browser) => loadVolumeScript(browser, null);
 
 export const setVolume = (browser, volume) => loadVolumeScript(browser, volume);
 
-export const forgetVolume = (browser) => loadScript(browser, forgetVolumeScriptUrl());
+export const releaseVolume = (browser) => loadScript(browser, releaseVolumeScriptUrl());
 
 export function watchVolumes(messageManager, onVolume, { signal }) {
   const listener = ({ target, data }) => onVolume(target, data.volume);

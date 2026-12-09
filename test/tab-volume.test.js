@@ -2,8 +2,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   VOLUME_MESSAGE,
-  forgetVolume,
-  forgetVolumeScriptUrl,
+  releaseVolume,
+  releaseVolumeScriptUrl,
   requestVolume,
   setVolume,
   volumeScriptUrl,
@@ -16,6 +16,8 @@ function fakeFrameScope() {
     content: { document: page },
     sendAsyncMessage: vi.fn(),
     addEventListener: (type, listener, capture) => page.addEventListener(type, listener, capture),
+    removeEventListener: (type, listener, capture) =>
+      page.removeEventListener(type, listener, capture),
   };
 }
 
@@ -140,11 +142,11 @@ describe("volumeScriptUrl", () => {
     expect(nextTrack.volume).toBe(0.2);
   });
 
-  it("stops holding the chosen volume once the tab is told to forget it", () => {
+  it("stops holding the chosen volume once released", () => {
     const scope = fakeFrameScope();
     mediaIn(scope, { volume: 0.85 });
     runFrameScript(volumeScriptUrl(0.2), scope);
-    runFrameScript(forgetVolumeScriptUrl(), scope);
+    runFrameScript(releaseVolumeScriptUrl(), scope);
     const nextTrack = mediaIn(scope, { volume: 0.85 });
 
     nextTrack.dispatchEvent(new Event("loadstart"));
@@ -152,15 +154,56 @@ describe("volumeScriptUrl", () => {
     expect(nextTrack.volume).toBe(0.85);
   });
 
-  it("can still hold a volume chosen after the tab was told to forget", () => {
+  it("can still hold a volume chosen after being released", () => {
     const scope = fakeFrameScope();
-    runFrameScript(forgetVolumeScriptUrl(), scope);
+    runFrameScript(releaseVolumeScriptUrl(), scope);
     runFrameScript(volumeScriptUrl(0.2), scope);
     const nextTrack = mediaIn(scope, { volume: 0.85 });
 
     nextTrack.dispatchEvent(new Event("loadstart"));
 
     expect(nextTrack.volume).toBe(0.2);
+  });
+
+  it("stops reporting volume changes once released", () => {
+    const scope = fakeFrameScope();
+    const element = mediaIn(scope, { volume: 0.5 });
+    runFrameScript(volumeScriptUrl(null), scope);
+    runFrameScript(releaseVolumeScriptUrl(), scope);
+
+    siteSetsVolume(element, 0.9);
+
+    expect(reported(scope)).toEqual([0.5]);
+  });
+
+  it("ignores volume changes on media that isn't the one playing", () => {
+    const scope = fakeFrameScope();
+    mediaIn(scope, { volume: 0.85, paused: false });
+    const fadingOut = mediaIn(scope, { volume: 0.85 });
+    runFrameScript(volumeScriptUrl(0.3), scope);
+    siteSetsVolume(fadingOut, 0);
+    const nextTrack = mediaIn(scope, { volume: 0.85 });
+
+    nextTrack.dispatchEvent(new Event("loadstart"));
+
+    expect(nextTrack.volume).toBe(0.3);
+  });
+
+  it("falls back to the media when YouTube's player throws", () => {
+    const scope = fakeFrameScope();
+    const player = youtubePlayerIn(scope, 5);
+    player.getVolume = () => {
+      throw new Error("not ready");
+    };
+    player.setVolume.mockImplementation(() => {
+      throw new Error("not ready");
+    });
+    const element = mediaIn(scope, { volume: 0.4, paused: false });
+
+    runFrameScript(volumeScriptUrl(0.2), scope);
+
+    expect(element.volume).toBe(0.2);
+    expect(reported(scope)).toEqual([0.2]);
   });
 
   it("reads YouTube's own volume where the page has YouTube's player", () => {
@@ -225,13 +268,13 @@ function fakeBrowser() {
 const loadedScripts = (browser) =>
   browser.messageManager.loadFrameScript.mock.calls.map(([url]) => url);
 
-describe("requestVolume, setVolume and forgetVolume", () => {
-  it("tells the tab to forget its chosen volume", () => {
+describe("requestVolume, setVolume and releaseVolume", () => {
+  it("tells the tab to release its volume listeners", () => {
     const browser = fakeBrowser();
 
-    forgetVolume(browser);
+    releaseVolume(browser);
 
-    expect(loadedScripts(browser)).toEqual([forgetVolumeScriptUrl()]);
+    expect(loadedScripts(browser)).toEqual([releaseVolumeScriptUrl()]);
   });
 
   it("asks the tab for its volume", () => {

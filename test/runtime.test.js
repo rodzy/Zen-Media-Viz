@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startMediaViz } from "../src/runtime.js";
 import { ARTWORK_STYLE_PREF } from "../src/settings.js";
-import { VOLUME_MESSAGE, forgetVolumeScriptUrl, volumeScriptUrl } from "../src/tab-volume.js";
+import { VOLUME_MESSAGE, releaseVolumeScriptUrl, volumeScriptUrl } from "../src/tab-volume.js";
 import report from "./fixtures/zen-1.24.3b.json" with { type: "json" };
 
 const [recorded] = report.controllers.active;
@@ -332,6 +332,24 @@ describe("startMediaViz", () => {
     expect(sliderOf(cardOf(toolbar))).toBeNull();
   });
 
+  it("keeps working and logs when a tab can't take a script", async () => {
+    const toolbar = mountToolbar();
+    const broken = new FakeController(track("Flames of Fate", "DJ Noriken"));
+    const working = new FakeController(track("Other Song", "Other Band"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    start([broken, working]);
+    broken.browser.messageManager.loadFrameScript.mockImplementation(() => {
+      throw new Error("dead browser");
+    });
+    const card = addCard(toolbar, "Other Song", "Other Band");
+    await settle();
+
+    messageManager.report(working, 0.4);
+
+    expect(error).toHaveBeenCalledWith("[zen-media-viz]", expect.any(Error));
+    expect(sliderOf(card).value).toBe("40");
+  });
+
   it("throws when the media toolbar is missing", () => {
     document.body.replaceChildren();
 
@@ -390,26 +408,24 @@ describe("destroy", () => {
     expect(sliderOf(cardOf(toolbar))).toBeNull();
   });
 
-  it("tells tabs whose volume was set with the slider to stop holding it", () => {
-    const toolbar = mountToolbar();
-    const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
-    const viz = start([controller]);
-    messageManager.report(controller, 0.4);
-    drag(sliderOf(cardOf(toolbar)), 30);
-
-    viz.destroy();
-
-    expect(sentScripts(controller).at(-1)).toBe(forgetVolumeScriptUrl());
-  });
-
-  it("leaves tabs whose volume was never set alone", () => {
+  it("releases the volume listeners in every tab it asked for a volume", () => {
     mountToolbar();
     const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
     const viz = start([controller]);
 
     viz.destroy();
 
-    expect(sentScripts(controller)).not.toContain(forgetVolumeScriptUrl());
+    expect(sentScripts(controller).at(-1)).toBe(releaseVolumeScriptUrl());
+  });
+
+  it("leaves tabs it never asked for a volume alone", () => {
+    mountToolbar();
+    const silent = new FakeController(track("Other Song", "Other Band"));
+    const viz = start([new FakeController(track("Flames of Fate", "DJ Noriken")), silent]);
+
+    viz.destroy();
+
+    expect(sentScripts(silent)).toEqual([]);
   });
 
   it("stops listening for tab volumes", () => {
