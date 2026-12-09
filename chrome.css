@@ -4,6 +4,7 @@
   --zen-media-viz-text-room: 76px;
   --zen-media-viz-background-opacity: 0.35;
   --zen-media-viz-easing: var(--zen-media-stack-easing, ease-out);
+  --zen-media-viz-volume-length: 84px;
 }
 
 .zen-media-viz-artwork {
@@ -118,4 +119,75 @@
 
 #zen-media-controls-toolbar .zen-media-card toolbarbutton:not([disabled]) {
   cursor: pointer !important;
+}
+
+#zen-media-controls-toolbar {
+  .zen-media-card {
+    anchor-scope: --zen-media-viz-mute;
+  }
+
+  .zen-media-mute-button {
+    anchor-name: --zen-media-viz-mute;
+  }
+
+  .zen-media-viz-volume {
+    --zen-media-viz-volume-fill: color-mix(
+      in srgb,
+      var(--zen-primary-color, AccentColor) 70%,
+      light-dark(black, white) 30%
+    );
+
+    appearance: none;
+    position: absolute;
+    position-anchor: --zen-media-viz-mute;
+    position-area: top;
+    z-index: 1;
+    margin: 0 0 4px;
+    padding: 10px 8px;
+    writing-mode: vertical-lr;
+    direction: rtl;
+    inline-size: var(--zen-media-viz-volume-length);
+    border-radius: 999px;
+    background: color-mix(in srgb, light-dark(white, black) 35%, transparent);
+    backdrop-filter: blur(12px);
+    cursor: pointer;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 0.15s var(--zen-media-viz-easing),
+      visibility 0s linear 0.25s;
+
+    &::-moz-range-track {
+      block-size: 3px;
+      border-radius: 999px;
+      background: var(--zen-toolbar-element-bg, color-mix(in srgb, currentColor 20%, transparent));
+    }
+
+    &::-moz-range-progress {
+      block-size: 3px;
+      border-radius: 999px;
+      background: var(--zen-media-viz-volume-fill);
+    }
+
+    &::-moz-range-thumb {
+      inline-size: 8px;
+      block-size: 8px;
+      border: none;
+      border-radius: 50%;
+      background: var(--zen-media-viz-volume-fill);
+      transform: scale(0);
+      transition: transform 0.15s ease-out;
+    }
+
+    &:is(:hover, :active, :focus-visible)::-moz-range-thumb {
+      transform: scale(1);
+    }
+  }
+
+  .zen-media-mute-button:is(:hover, :focus-visible) + .zen-media-viz-volume,
+  .zen-media-viz-volume:is(:hover, :focus-visible, :active) {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
+  }
 }

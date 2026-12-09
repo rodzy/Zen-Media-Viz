@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startMediaViz } from "../src/runtime.js";
 import { ARTWORK_STYLE_PREF } from "../src/settings.js";
+import { VOLUME_MESSAGE, releaseVolumeScriptUrl, volumeScriptUrl } from "../src/tab-volume.js";
 import report from "./fixtures/zen-1.24.3b.json" with { type: "json" };
 
 const [recorded] = report.controllers.active;
@@ -28,9 +29,22 @@ function track(title, artist, src = COVER) {
   return { title, artist, album: "", artwork: [{ src, sizes: "96x96", type: "image/jpeg" }] };
 }
 
-const tab = (controller) => ({
-  linkedBrowser: { browsingContext: { mediaController: controller } },
-});
+function tab(controller) {
+  controller.browser = {
+    browsingContext: { mediaController: controller },
+    messageManager: { loadFrameScript: vi.fn() },
+  };
+  return { linkedBrowser: controller.browser };
+}
+
+const sentScripts = ({ browser }) =>
+  browser.messageManager.loadFrameScript.mock.calls.map(([url]) => url);
+const sliderOf = (card) => card.querySelector(".zen-media-viz-volume");
+
+function drag(slider, percent) {
+  slider.value = String(percent);
+  slider.dispatchEvent(new Event("input"));
+}
 
 function mountToolbar() {
   const parsed = new DOMParser().parseFromString(report.toolbar.html, "application/xml");
@@ -82,7 +96,21 @@ function fakeMediaQueries() {
   return queries;
 }
 
+function fakeWindowMessageManager() {
+  const listeners = new Map();
+  return {
+    addMessageListener: (name, listener) => listeners.set(name, listener),
+    removeMessageListener: (name) => listeners.delete(name),
+    report: ({ browser }, volume) =>
+      listeners.get(VOLUME_MESSAGE)?.({ target: browser, data: { volume } }),
+  };
+}
+
+let messageManager = null;
+
 function start(controllers, prefs = fakePrefs()) {
+  messageManager = fakeWindowMessageManager();
+  window.messageManager = messageManager;
   running = startMediaViz({ window, gBrowser: { tabs: controllers.map(tab) }, prefs });
   return running;
 }
@@ -243,6 +271,85 @@ describe("startMediaViz", () => {
     expect(artworkSrc(cardOf(toolbar))).toBe(OTHER_COVER);
   });
 
+  it("asks the playing tab for its volume", () => {
+    mountToolbar();
+    const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
+
+    start([controller]);
+
+    expect(sentScripts(controller)).toContain(volumeScriptUrl(null));
+  });
+
+  it("shows a volume slider at the volume the tab reports", () => {
+    const toolbar = mountToolbar();
+    const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
+    start([controller]);
+
+    messageManager.report(controller, 0.4);
+
+    expect(sliderOf(cardOf(toolbar)).value).toBe("40");
+  });
+
+  it("shows no slider until the tab reports a volume", () => {
+    const toolbar = mountToolbar();
+
+    start([new FakeController(track("Flames of Fate", "DJ Noriken"))]);
+
+    expect(sliderOf(cardOf(toolbar))).toBeNull();
+  });
+
+  it("follows volume changes made on the site", () => {
+    const toolbar = mountToolbar();
+    const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
+    start([controller]);
+    messageManager.report(controller, 0.4);
+
+    messageManager.report(controller, 0.75);
+
+    expect(sliderOf(cardOf(toolbar)).value).toBe("75");
+  });
+
+  it("sets the playing tab's volume when its slider moves", () => {
+    const toolbar = mountToolbar();
+    const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
+    start([controller]);
+    messageManager.report(controller, 0.4);
+
+    drag(sliderOf(cardOf(toolbar)), 30);
+
+    expect(sentScripts(controller).at(-1)).toBe(volumeScriptUrl(0.3));
+  });
+
+  it("removes the slider when the card no longer matches a playing tab", async () => {
+    const toolbar = mountToolbar();
+    const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
+    start([controller]);
+    messageManager.report(controller, 0.4);
+
+    cardOf(toolbar).querySelector(".zen-media-title").textContent = "Unknown";
+    await settle();
+
+    expect(sliderOf(cardOf(toolbar))).toBeNull();
+  });
+
+  it("keeps working and logs when a tab can't take a script", async () => {
+    const toolbar = mountToolbar();
+    const broken = new FakeController(track("Flames of Fate", "DJ Noriken"));
+    const working = new FakeController(track("Other Song", "Other Band"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    start([broken, working]);
+    broken.browser.messageManager.loadFrameScript.mockImplementation(() => {
+      throw new Error("dead browser");
+    });
+    const card = addCard(toolbar, "Other Song", "Other Band");
+    await settle();
+
+    messageManager.report(working, 0.4);
+
+    expect(error).toHaveBeenCalledWith("[zen-media-viz]", expect.any(Error));
+    expect(sliderOf(card).value).toBe("40");
+  });
+
   it("throws when the media toolbar is missing", () => {
     document.body.replaceChildren();
 
@@ -288,6 +395,47 @@ describe("destroy", () => {
     viz.destroy();
 
     expect(artworkSrc(cardOf(toolbar))).toBeNull();
+  });
+
+  it("removes the volume slider from every card", () => {
+    const toolbar = mountToolbar();
+    const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
+    const viz = start([controller]);
+    messageManager.report(controller, 0.4);
+
+    viz.destroy();
+
+    expect(sliderOf(cardOf(toolbar))).toBeNull();
+  });
+
+  it("releases the volume listeners in every tab it asked for a volume", () => {
+    mountToolbar();
+    const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
+    const viz = start([controller]);
+
+    viz.destroy();
+
+    expect(sentScripts(controller).at(-1)).toBe(releaseVolumeScriptUrl());
+  });
+
+  it("leaves tabs it never asked for a volume alone", () => {
+    mountToolbar();
+    const silent = new FakeController(track("Other Song", "Other Band"));
+    const viz = start([new FakeController(track("Flames of Fate", "DJ Noriken")), silent]);
+
+    viz.destroy();
+
+    expect(sentScripts(silent)).toEqual([]);
+  });
+
+  it("stops listening for tab volumes", () => {
+    const toolbar = mountToolbar();
+    const controller = new FakeController(track("Flames of Fate", "DJ Noriken"));
+    start([controller]).destroy();
+
+    messageManager.report(controller, 0.4);
+
+    expect(sliderOf(cardOf(toolbar))).toBeNull();
   });
 
   it("stops reacting to metadata changes", () => {
