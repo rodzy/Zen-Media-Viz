@@ -148,6 +148,153 @@
     });
   }
 
+  // src/tab-volume.js
+  var VOLUME_MESSAGE = "zen-media-viz:volume";
+  function youtubeVolume(document) {
+    const player = document.getElementById("movie_player")?.wrappedJSObject;
+    if (typeof player?.getVolume !== "function" || typeof player.setVolume !== "function") {
+      return null;
+    }
+    return {
+      read: () => {
+        const percent = player.getVolume();
+        return Number.isFinite(percent) ? percent / 100 : null;
+      },
+      write: (volume) => player.setVolume(Math.round(volume * 100))
+    };
+  }
+  function syncPageVolume(scope, messageName, volume, findSiteVolume) {
+    const media = () => [...scope.content.document.querySelectorAll("audio, video")];
+    const isMedia = ({ localName }) => localName === "audio" || localName === "video";
+    const siteVolume = () => findSiteVolume(scope.content.document);
+    const report = () => {
+      const elements = media();
+      const source = elements.find(({ paused }) => !paused) ?? elements[0];
+      const current = siteVolume()?.read() ?? source?.volume ?? null;
+      scope.sendAsyncMessage(messageName, { volume: current });
+    };
+    const followSite = ({ target }) => {
+      if (!isMedia(target)) return;
+      if (scope.zenMediaVizChosenVolume !== null) scope.zenMediaVizChosenVolume = target.volume;
+      report();
+    };
+    const keepChosen = ({ target }) => {
+      if (!isMedia(target)) return;
+      const chosen = scope.zenMediaVizChosenVolume;
+      if (chosen !== null && target.volume !== chosen) target.volume = chosen;
+      report();
+    };
+    const choose = (chosen) => {
+      scope.zenMediaVizChosenVolume = chosen;
+      for (const element of media()) element.volume = chosen;
+    };
+    scope.zenMediaVizChosenVolume ??= null;
+    if (!scope.zenMediaVizListening) {
+      scope.zenMediaVizListening = true;
+      scope.addEventListener("volumechange", followSite, true);
+      scope.addEventListener("loadstart", keepChosen, true);
+      scope.addEventListener("play", keepChosen, true);
+    }
+    if (volume !== null) {
+      const site = siteVolume();
+      if (site) site.write(volume);
+      else choose(volume);
+    }
+    report();
+  }
+  function forgetPageVolume(scope) {
+    scope.zenMediaVizChosenVolume = null;
+  }
+  function volumeScriptUrl(volume) {
+    const message = JSON.stringify(VOLUME_MESSAGE);
+    const source = `(${syncPageVolume})(this, ${message}, ${volume}, ${youtubeVolume})`;
+    return `data:,${encodeURIComponent(source)}`;
+  }
+  function forgetVolumeScriptUrl() {
+    return `data:,${encodeURIComponent(`(${forgetPageVolume})(this)`)}`;
+  }
+  var loadScript = (browser, url) => browser.messageManager?.loadFrameScript(url, false);
+  var loadVolumeScript = (browser, volume) => loadScript(browser, volumeScriptUrl(volume));
+  var requestVolume = (browser) => loadVolumeScript(browser, null);
+  var setVolume = (browser, volume) => loadVolumeScript(browser, volume);
+  var forgetVolume = (browser) => loadScript(browser, forgetVolumeScriptUrl());
+  function watchVolumes(messageManager, onVolume, { signal }) {
+    const listener = ({ target, data }) => onVolume(target, data.volume);
+    messageManager.addMessageListener(VOLUME_MESSAGE, listener);
+    signal.addEventListener(
+      "abort",
+      () => messageManager.removeMessageListener(VOLUME_MESSAGE, listener),
+      { once: true }
+    );
+  }
+
+  // src/volume-slider.js
+  var HTML_NS2 = "http://www.w3.org/1999/xhtml";
+  var SLIDER_CLASS = "zen-media-viz-volume";
+  var MUTE_BUTTON_SELECTOR = ".zen-media-mute-button";
+  var PERCENT = 100;
+  var findSlider = (card) => card.querySelector(`.${SLIDER_CLASS}`);
+  function createSlider(card, onVolume) {
+    const slider = card.ownerDocument.createElementNS(HTML_NS2, "input");
+    slider.className = SLIDER_CLASS;
+    Object.assign(slider, { type: "range", min: "0", max: String(PERCENT), step: "1" });
+    slider.setAttribute("aria-label", "Tab volume");
+    slider.addEventListener("input", () => onVolume(card, Number(slider.value) / PERCENT));
+    slider.addEventListener("mousedown", (event) => event.stopPropagation());
+    return slider;
+  }
+  function showVolumeSlider(card, volume, onVolume) {
+    const muteButton = card.querySelector(MUTE_BUTTON_SELECTOR);
+    if (!muteButton) return;
+    const slider = findSlider(card) ?? createSlider(card, onVolume);
+    if (muteButton.nextElementSibling !== slider) muteButton.after(slider);
+    if (!slider.matches(":active")) slider.value = String(Math.round(volume * PERCENT));
+  }
+  function removeVolumeSlider(card) {
+    findSlider(card)?.remove();
+  }
+
+  // src/volume-controls.js
+  function volumeControls(messageManager, teardown) {
+    const volumes = /* @__PURE__ */ new WeakMap();
+    const cardBrowsers = /* @__PURE__ */ new WeakMap();
+    const browserCards = /* @__PURE__ */ new WeakMap();
+    const chosenBrowsers = /* @__PURE__ */ new WeakSet();
+    const onSliderVolume = (card, volume) => {
+      const browser = cardBrowsers.get(card);
+      if (!browser) return;
+      chosenBrowsers.add(browser);
+      setVolume(browser, volume);
+    };
+    const renderSlider = (card, browser) => {
+      const volume = volumes.get(browser) ?? null;
+      if (volume === null) removeVolumeSlider(card);
+      else showVolumeSlider(card, volume, onSliderVolume);
+    };
+    const onTabVolume = (browser, volume) => {
+      volumes.set(browser, volume);
+      const card = browserCards.get(browser);
+      if (card && cardBrowsers.get(card) === browser) renderSlider(card, browser);
+    };
+    watchVolumes(messageManager, onTabVolume, teardown);
+    const render = (cards, matches) => {
+      for (const card of cards) {
+        const browser = matches.get(card)?.browser;
+        if (!browser) {
+          cardBrowsers.delete(card);
+          removeVolumeSlider(card);
+          continue;
+        }
+        cardBrowsers.set(card, browser);
+        browserCards.set(browser, card);
+        requestVolume(browser);
+        renderSlider(card, browser);
+      }
+    };
+    const release = (browsers) => browsers.filter((browser) => chosenBrowsers.has(browser)).forEach(forgetVolume);
+    return { render, release };
+  }
+
   // src/runtime.js
   var TOOLBAR_SELECTOR = "#zen-media-controls-toolbar";
   var CARD_SELECTOR = ":scope > .zen-media-card";
@@ -162,8 +309,7 @@
   function isTrackChange(toolbar, { target }) {
     return target === toolbar || Boolean(elementOf(target)?.closest(TRACK_LABEL_SELECTOR));
   }
-  function renderArtwork(cards, sessions, { style, pixelRatio }) {
-    const matches = matchCards(cards, sessions);
+  function renderArtwork(cards, matches, { style, pixelRatio }) {
     const minPx = ARTWORK_CSS_PX[style] * pixelRatio;
     const asBackground = style === "background";
     for (const card of cards) {
@@ -195,15 +341,18 @@
     };
     query.addEventListener("change", rearm, { once: true, signal });
   }
-  function artworkRefresher({ window: window2, gBrowser, toolbar }, teardown) {
+  function cardRefresher({ window: window2, gBrowser, toolbar, volumes }, teardown) {
     const refresh = () => {
       try {
         const sessions = mediaSessions(gBrowser);
         sessions.forEach(watchController);
-        renderArtwork(cardsIn(toolbar), sessions, {
+        const cards = cardsIn(toolbar);
+        const matches = matchCards(cards, sessions);
+        renderArtwork(cards, matches, {
           style: toolbar.getAttribute(STYLE_ATTRIBUTE),
           pixelRatio: window2.devicePixelRatio
         });
+        volumes.render(cards, matches);
       } catch (error) {
         logError(error);
       }
@@ -215,7 +364,8 @@
     const toolbar = window2.document.querySelector(TOOLBAR_SELECTOR);
     if (!toolbar) throw new Error(`${TOOLBAR_SELECTOR} not found`);
     const teardown = new AbortController();
-    const refresh = artworkRefresher({ window: window2, gBrowser, toolbar }, teardown);
+    const volumes = volumeControls(window2.messageManager, teardown);
+    const refresh = cardRefresher({ window: window2, gBrowser, toolbar, volumes }, teardown);
     const applyStyle = (style) => {
       toolbar.setAttribute(STYLE_ATTRIBUTE, style);
       refresh();
@@ -229,7 +379,11 @@
         observer.disconnect();
         teardown.abort();
         toolbar.removeAttribute(STYLE_ATTRIBUTE);
-        cardsIn(toolbar).forEach(removeArtwork);
+        for (const card of cardsIn(toolbar)) {
+          removeArtwork(card);
+          removeVolumeSlider(card);
+        }
+        volumes.release([...gBrowser.tabs].map(({ linkedBrowser }) => linkedBrowser));
       }
     };
   }

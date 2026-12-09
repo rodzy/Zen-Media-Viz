@@ -3,6 +3,8 @@ import { removeArtwork, showArtwork } from "./card.js";
 import { matchCards, mediaSessions } from "./controllers.js";
 import { logError } from "./log.js";
 import { readArtworkStyle, watchArtworkStyle } from "./settings.js";
+import { volumeControls } from "./volume-controls.js";
+import { removeVolumeSlider } from "./volume-slider.js";
 
 const TOOLBAR_SELECTOR = "#zen-media-controls-toolbar";
 const CARD_SELECTOR = ":scope > .zen-media-card";
@@ -20,8 +22,7 @@ function isTrackChange(toolbar, { target }) {
   return target === toolbar || Boolean(elementOf(target)?.closest(TRACK_LABEL_SELECTOR));
 }
 
-function renderArtwork(cards, sessions, { style, pixelRatio }) {
-  const matches = matchCards(cards, sessions);
+function renderArtwork(cards, matches, { style, pixelRatio }) {
   const minPx = ARTWORK_CSS_PX[style] * pixelRatio;
   const asBackground = style === "background";
   for (const card of cards) {
@@ -57,15 +58,18 @@ function watchPixelRatio(window, onChange, { signal }) {
   query.addEventListener("change", rearm, { once: true, signal });
 }
 
-function artworkRefresher({ window, gBrowser, toolbar }, teardown) {
+function cardRefresher({ window, gBrowser, toolbar, volumes }, teardown) {
   const refresh = () => {
     try {
       const sessions = mediaSessions(gBrowser);
       sessions.forEach(watchController);
-      renderArtwork(cardsIn(toolbar), sessions, {
+      const cards = cardsIn(toolbar);
+      const matches = matchCards(cards, sessions);
+      renderArtwork(cards, matches, {
         style: toolbar.getAttribute(STYLE_ATTRIBUTE),
         pixelRatio: window.devicePixelRatio,
       });
+      volumes.render(cards, matches);
     } catch (error) {
       logError(error);
     }
@@ -78,7 +82,8 @@ export function startMediaViz({ window, gBrowser, prefs }) {
   const toolbar = window.document.querySelector(TOOLBAR_SELECTOR);
   if (!toolbar) throw new Error(`${TOOLBAR_SELECTOR} not found`);
   const teardown = new AbortController();
-  const refresh = artworkRefresher({ window, gBrowser, toolbar }, teardown);
+  const volumes = volumeControls(window.messageManager, teardown);
+  const refresh = cardRefresher({ window, gBrowser, toolbar, volumes }, teardown);
   const applyStyle = (style) => {
     toolbar.setAttribute(STYLE_ATTRIBUTE, style);
     refresh();
@@ -93,7 +98,11 @@ export function startMediaViz({ window, gBrowser, prefs }) {
       observer.disconnect();
       teardown.abort();
       toolbar.removeAttribute(STYLE_ATTRIBUTE);
-      cardsIn(toolbar).forEach(removeArtwork);
+      for (const card of cardsIn(toolbar)) {
+        removeArtwork(card);
+        removeVolumeSlider(card);
+      }
+      volumes.release([...gBrowser.tabs].map(({ linkedBrowser }) => linkedBrowser));
     },
   };
 }

@@ -25,7 +25,11 @@ function fakeWindow(overrides = {}) {
   };
   return Object.assign(
     Object.create(window),
-    { gBrowser: { tabs: [playingTab()] }, Services: { prefs } },
+    {
+      gBrowser: { tabs: [playingTab()] },
+      Services: { prefs },
+      messageManager: { addMessageListener: () => {}, removeMessageListener: () => {} },
+    },
     overrides,
   );
 }
